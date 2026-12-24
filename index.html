@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>8086 Studio — Interactive Intel 8086 Assembly IDE & Emulator</title>
+  <meta name="description" content="Write, assemble, debug, and understand real Intel 8086 assembly language in your browser with full registers, flags, 1 MB segmented memory, stack, interrupts, CGA/VGA video, and hardware I/O." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2313171f' stroke='%23e5a00d' stroke-width='2'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='700' font-size='12' fill='%23f5b832'%3E86%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Control Bar -->
+    <header class="topbar" role="banner">
+      <div class="brand-group">
+        <div class="brand-mark">
+          <span class="chip-badge">8086</span>
+          <span>STUDIO</span>
+        </div>
+        <div id="cpuStatusPill" class="status-pill" data-status="ready" aria-live="polite">
+          <span class="status-dot"></span>
+          <span id="cpuStatusText">READY</span>
+        </div>
+      </div>
+
+      <div class="transport-group" role="toolbar" aria-label="Execution controls">
+        <button id="btnAssemble" class="btn btn-primary" title="Assemble source into 8086 machine code (Ctrl+Enter)">Assemble</button>
+        <button id="btnRun" class="btn btn-run" title="Run / Pause execution (F5)">Run</button>
+        <button id="btnStep" class="btn" title="Step one instruction (F7)">Step</button>
+        <button id="btnStepOver" class="btn" title="Step over CALL/INT/LOOP (F8)">Over</button>
+        <button id="btnBack" class="btn" title="Step backward / undo (Shift+F7)" disabled>Back</button>
+        <button id="btnReset" class="btn" title="Reset CPU & reload program (Ctrl+R)">Reset</button>
+
+        <div class="speed-control" title="Execution speed">
+          <span>Speed</span>
+          <input id="speedSlider" type="range" min="1" max="10" value="8" />
+          <span id="speedLabel" class="speed-label">MAX</span>
+        </div>
+      </div>
+
+      <div class="util-group">
+        <select id="exampleSelect" class="select-input" aria-label="Load example program"></select>
+        <button id="btnDownload" class="btn btn-ghost btn-sm" title="Download .asm file">Save</button>
+        <button id="btnLoadFile" class="btn btn-ghost btn-sm" title="Open local .asm file">Open</button>
+        <input id="fileInput" type="file" accept=".asm,.txt,.s" hidden />
+        <button id="btnRef" class="btn btn-sm" title="8086 Instruction & Interrupt Reference (F1)">ISA Ref</button>
+        <button id="btnTheme" class="btn btn-icon" title="Toggle dark/light theme" aria-label="Toggle theme">◐</button>
+      </div>
+    </header>
+
+    <!-- Main IDE Workspace -->
+    <main class="workspace">
+      <!-- LEFT COLUMN: Code Editor + Explainer + Bottom Dock -->
+      <section class="col-left">
+        <!-- Code Editor -->
+        <div class="editor-section">
+          <div class="pane-header">
+            <div class="pane-title">
+              <span>Assembly Source</span>
+              <span id="codeStats" class="mono" style="color:var(--text-dim);font-weight:400;text-transform:none;"></span>
+            </div>
+            <div class="pane-actions">
+              <button id="btnToggleBytes" class="btn btn-ghost btn-sm" title="Show assembled machine bytes in gutter">Bytes</button>
+              <button id="btnClearBp" class="btn btn-ghost btn-sm" title="Clear all breakpoints">Clear BPs</button>
+              <button id="btnNew" class="btn btn-ghost btn-sm" title="Start blank program">New</button>
+            </div>
+          </div>
+
+          <div class="editor-container">
+            <div id="editorGutter" class="editor-gutter with-bytes" aria-hidden="true"></div>
+            <div id="editorCodeWrap" class="editor-code-wrap">
+              <pre id="editorHighlight" class="editor-highlight" aria-hidden="true"></pre>
+              <textarea id="editorTextarea" class="editor-textarea" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" aria-label="8086 Assembly code editor"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Instruction Explainer Strip -->
+        <div id="explainerBar" class="explainer-bar" aria-live="polite">
+          <div class="explainer-top">
+            <div class="explainer-instr">
+              <span id="expBadge" class="explainer-badge">NEXT CS:IP</span>
+              <span id="expAsm" class="explainer-asm">MOV AX, 0000h</span>
+              <span id="expBytes" class="explainer-bytes">B8 00 00</span>
+              <span id="expModRM" class="explainer-modrm"></span>
+            </div>
+            <div id="expFlags" class="flag-impact-strip" title="Flags affected by this instruction (M=mod, 0=clear, 1=set, R=read)"></div>
+          </div>
+          <div class="explainer-desc">
+            <span id="expText">Assemble a program to inspect live decoded 8086 instructions, ModR/M encoding, and flag impacts.</span>
+            <span id="expEA" class="mono" style="color:var(--teal);font-size:11px;"></span>
+          </div>
+        </div>
+
+        <!-- Bottom Multi-Tab Dock -->
+        <div class="bottom-dock">
+          <div class="tab-bar" role="tablist">
+            <button class="tab-btn active" data-dock="screen" role="tab">Screen <span id="videoModeTag" class="tab-count">80×25</span></button>
+            <button class="tab-btn" data-dock="problems" role="tab">Problems <span id="probCount" class="tab-count">0</span></button>
+            <button class="tab-btn" data-dock="listing" role="tab">Listing</button>
+            <button class="tab-btn" data-dock="trace" role="tab">Trace <span id="traceCount" class="tab-count">0</span></button>
+            <button class="tab-btn" data-dock="hardware" role="tab">Hardware I/O</button>
+          </div>
+
+          <div class="dock-body">
+            <!-- Screen / Video Pane -->
+            <div id="dock-screen" class="dock-pane active">
+              <div class="screen-toolbar">
+                <span id="screenInfo" class="mono">Text Mode 03h · B800:0000 · Cursor (0,0)</span>
+                <div style="display:flex;gap:4px;">
+                  <button id="btnClearScreen" class="btn btn-ghost btn-sm">Clear</button>
+                </div>
+              </div>
+              <div class="screen-wrap">
+                <canvas id="crtCanvas" class="crt-canvas" width="640" height="400" tabindex="0" aria-label="8086 Video Display"></canvas>
+              </div>
+              <div class="key-input-bar">
+                <input id="keyInput" type="text" placeholder="Type input for INT 21h / INT 16h and press Enter..." autocomplete="off" />
+                <button id="btnSendKey" class="btn btn-sm">Send + Enter</button>
+              </div>
+            </div>
+
+            <!-- Problems Pane -->
+            <div id="dock-problems" class="dock-pane">
+              <table class="data-table">
+                <thead>
+                  <tr><th style="width:60px;">Type</th><th style="width:58px;">Line</th><th>Message</th></tr>
+                </thead>
+                <tbody id="problemsBody"></tbody>
+              </table>
+            </div>
+
+            <!-- Listing Pane -->
+            <div id="dock-listing" class="dock-pane">
+              <table class="data-table">
+                <thead>
+                  <tr><th style="width:90px;">Address</th><th style="width:140px;">Machine Bytes</th><th style="width:44px;">Line</th><th>Source</th></tr>
+                </thead>
+                <tbody id="listingBody"></tbody>
+              </table>
+            </div>
+
+            <!-- Execution Trace Pane -->
+            <div id="dock-trace" class="dock-pane">
+              <table class="data-table">
+                <thead>
+                  <tr><th style="width:48px;">#</th><th style="width:86px;">CS:IP</th><th style="width:110px;">Bytes</th><th>Instruction</th><th>Register / Flag Diff</th></tr>
+                </thead>
+                <tbody id="traceBody"></tbody>
+              </table>
+            </div>
+
+            <!-- Virtual Hardware I/O Pane -->
+            <div id="dock-hardware" class="dock-pane">
+              <div class="hw-grid">
+                <div class="hw-card">
+                  <div class="hw-card-title"><span>LED Bar</span><span class="mono">PORT 10h</span></div>
+                  <div id="ledBar" class="led-row"></div>
+                  <div class="mono" style="font-size:11px;color:var(--text-dim);">Value: <b id="ledVal" style="color:var(--accent-bright);">00h</b> (OUT 10h, AL)</div>
+                </div>
+                <div class="hw-card">
+                  <div class="hw-card-title"><span>7-Segment Display</span><span class="mono">PORT 12h</span></div>
+                  <div id="segDisplay" class="seg-display"></div>
+                  <div class="mono" style="font-size:11px;color:var(--text-dim);">Hex: <b id="segHex" style="color:var(--accent-bright);">00h</b> · Dec: <b id="segDec">0</b></div>
+                </div>
+                <div class="hw-card">
+                  <div class="hw-card-title"><span>DIP Switches</span><span class="mono">PORT 14h</span></div>
+                  <div id="dipSwitches" class="switch-row"></div>
+                  <div class="mono" style="font-size:11px;color:var(--text-dim);">Value: <b id="swVal" style="color:var(--teal);">00h</b> (IN AL, 14h)</div>
+                </div>
+              </div>
+              <table class="data-table">
+                <thead><tr><th style="width:60px;">Step</th><th style="width:55px;">Dir</th><th style="width:70px;">Port</th><th>Value</th></tr></thead>
+                <tbody id="ioLogBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT COLUMN: Registers, Flags, Memory, Stack, Symbols, Disasm, IVT -->
+      <aside class="col-right">
+        <!-- Registers -->
+        <section class="regs-section">
+          <div class="regs-header">
+            <span class="pane-title">Registers</span>
+            <div class="fmt-group" role="group" aria-label="Register display format">
+              <button class="fmt-btn active" data-fmt="hex">HEX</button>
+              <button class="fmt-btn" data-fmt="udec">DEC</button>
+              <button class="fmt-btn" data-fmt="sdec">±DEC</button>
+              <button class="fmt-btn" data-fmt="bin">BIN</button>
+            </div>
+          </div>
+          <div id="regsGP" class="reg-grid-gp"></div>
+          <div id="regsPtr" class="reg-grid-ptr"></div>
+          <div id="regsSeg" class="reg-grid-seg"></div>
+          <div class="cpu-meta-bar">
+            <span>PHYS <b id="physAddr">07100h</b></span>
+            <span>INST <b id="instCount">0</b></span>
+            <span>CLK <b id="cycleCount">0</b></span>
+          </div>
+        </section>
+
+        <!-- Flags Register -->
+        <section class="flags-section">
+          <div class="regs-header" style="margin-bottom:2px;">
+            <span class="pane-title">FLAGS Register (Click to toggle)</span>
+            <span id="flagsHex" class="mono" style="font-size:11px;color:var(--accent-bright);font-weight:700;">F202h</span>
+          </div>
+          <div id="flagsGrid" class="flags-grid"></div>
+          <div class="flags-bin-row">
+            <span>BITS 15..0</span>
+            <span id="flagsBin">1111 0010 0000 0010</span>
+          </div>
+        </section>
+
+        <!-- Lower Inspector Tabs -->
+        <section class="inspector-section">
+          <div class="tab-bar" role="tablist">
+            <button class="tab-btn active" data-insp="memory" role="tab">Memory</button>
+            <button class="tab-btn" data-insp="stack" role="tab">Stack</button>
+            <button class="tab-btn" data-insp="symbols" role="tab">Symbols</button>
+            <button class="tab-btn" data-insp="disasm" role="tab">Disasm</button>
+            <button class="tab-btn" data-insp="ivt" role="tab">IVT</button>
+          </div>
+
+          <div class="inspector-body">
+            <!-- Memory Viewer -->
+            <div id="insp-memory" class="insp-pane active">
+              <div class="mem-toolbar">
+                <input id="memAddrInput" class="mem-addr-input" type="text" value="0700:0100" aria-label="Memory segment:offset" />
+                <button id="btnMemGo" class="btn btn-sm">Go</button>
+                <button class="btn btn-ghost btn-sm mem-jump" data-jump="CS:IP">CS:IP</button>
+                <button class="btn btn-ghost btn-sm mem-jump" data-jump="DS:0000">DS:0</button>
+                <button class="btn btn-ghost btn-sm mem-jump" data-jump="SS:SP">SS:SP</button>
+                <button class="btn btn-ghost btn-sm mem-jump" data-jump="ES:DI">ES:DI</button>
+                <button class="btn btn-ghost btn-sm mem-jump" data-jump="0000:0000">IVT</button>
+                <button class="btn btn-ghost btn-sm mem-jump" data-jump="B800:0000">B800</button>
+                <button class="btn btn-ghost btn-sm mem-jump" data-jump="A000:0000">A000</button>
+              </div>
+              <div id="memDump" class="mem-dump"></div>
+            </div>
+
+            <!-- Stack Viewer -->
+            <div id="insp-stack" class="insp-pane">
+              <table class="data-table">
+                <thead><tr><th style="width:92px;">SS:Offset</th><th style="width:74px;">Word</th><th style="width:72px;">Signed</th><th>Marker</th></tr></thead>
+                <tbody id="stackBody"></tbody>
+              </table>
+            </div>
+
+            <!-- Symbols Viewer -->
+            <div id="insp-symbols" class="insp-pane">
+              <table class="data-table">
+                <thead><tr><th>Symbol</th><th style="width:52px;">Kind</th><th style="width:90px;">Addr / Val</th><th style="width:48px;">Size</th></tr></thead>
+                <tbody id="symbolsBody"></tbody>
+              </table>
+            </div>
+
+            <!-- Live Disassembler -->
+            <div id="insp-disasm" class="insp-pane">
+              <table class="data-table">
+                <thead><tr><th style="width:86px;">CS:Offset</th><th style="width:108px;">Bytes</th><th>Decoded 8086</th></tr></thead>
+                <tbody id="disasmBody"></tbody>
+              </table>
+            </div>
+
+            <!-- Interrupt Vector Table -->
+            <div id="insp-ivt" class="insp-pane">
+              <table class="data-table">
+                <thead><tr><th style="width:58px;">INT</th><th style="width:96px;">Vector</th><th>Handler</th></tr></thead>
+                <tbody id="ivtBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Slide-Over Reference Drawer -->
+  <div id="drawerBackdrop" class="drawer-backdrop"></div>
+  <aside id="refDrawer" class="ref-drawer" aria-label="8086 Reference Manual">
+    <div class="drawer-header">
+      <h2>Intel 8086 Reference Manual</h2>
+      <button id="btnCloseRef" class="btn btn-ghost btn-icon" aria-label="Close reference">✕</button>
+    </div>
+    <div class="tab-bar">
+      <button class="tab-btn active" data-ref="isa">Instructions</button>
+      <button class="tab-btn" data-ref="int">Interrupts</button>
+      <button class="tab-btn" data-ref="addr">Addressing</button>
+      <button class="tab-btn" data-ref="keys">Shortcuts</button>
+    </div>
+    <div class="drawer-search">
+      <input id="refSearch" type="search" placeholder="Search instructions (MOV, ADD, LOOP, INT 21h...)" />
+    </div>
+    <div id="refBody" class="drawer-body"></div>
+  </aside>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/isa-data.js"></script>
+  <script src="js/assembler.js"></script>
+  <script src="js/disassembler.js"></script>
+  <script src="js/cpu.js"></script>
+  <script src="js/examples.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
